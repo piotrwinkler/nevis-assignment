@@ -1,6 +1,6 @@
 # Search API: design
 
-Status: draft, before implementation. Items marked **[to validate]** depend on a
+Status: reviewed, before implementation. Items marked **[to validate]** depend on a
 measurement that has not been run yet.
 
 ## 1. Goal and scope
@@ -40,10 +40,13 @@ provider can be replaced without touching the search code.
 `social_links` text[], `created_at`
 - Unique index on `lower(email)`.
 - Generated `search_text` column (name, email, description) with a trigram GIN index.
+  Built with `coalesce(description, '')` and `||`: a NULL description would otherwise make
+  the whole column NULL, and `concat_ws` is not immutable, so it is not allowed here.
 
 **documents**: `id` uuid, `client_id` FK, `title`, `content`, `created_at`,
 `llm_summary` (nullable), `llm_summary_model` (nullable)
-- Generated `search_vector` tsvector (title weighted above content) with a GIN index.
+- Generated `search_vector` tsvector (title weighted above content) with a GIN index,
+  using the two-argument `to_tsvector('english', ...)` for the same immutability reason.
 
 **document_chunks**: `id`, `document_id` FK, `position`, `text`, `embedding` vector(384)
 
@@ -69,24 +72,36 @@ be opened. `Client` also gains `created_at`.
 
 Validation: required strings are trimmed and must not be blank; NUL characters are
 rejected (PostgreSQL cannot store them, so they would otherwise surface as a 500);
-`q` is at most 500 characters, `content` at most 100,000.
+`q` is at most 500 characters, names 200, `title` 300, `description` 5,000 and `content`
+100,000. Duplicate emails are detected from the unique violation, not by checking first,
+so concurrent requests cannot both succeed.
 `social_links` stay plain strings, as in the brief.
 
 ### Search response
 
 A flat array, as the brief specifies. Each item has a `type` discriminator:
 
+`GET /search?q=NevisWealth` (some fields omitted):
+
 ```json
-[
-  {"type": "client", "score": 0.8, "matched_fields": ["email"],
-   "client": {"id": "...", "first_name": "John", "email": "john.doe@neviswealth.com"}},
-  {"type": "document", "score": 0.0325, "snippet": "...electricity utility bill...",
-   "document": {"id": "...", "client_id": "...", "title": "...", "created_at": "..."}}
-]
+[{"type": "client", "score": 0.8, "matched_fields": ["email"],
+  "client": {"id": "...", "first_name": "John", "last_name": "Doe",
+             "email": "john.doe@neviswealth.com"}}]
 ```
 
-- Search results carry a `snippet` (the best chunk), not the full `content`, to keep
-  responses small.
+`GET /search?q=address proof`:
+
+```json
+[{"type": "document", "score": 0.0164, "snippet": "...electricity utility bill...",
+  "document": {"id": "...", "client_id": "...", "client_name": "John Doe",
+               "title": "...", "created_at": "..."}}]
+```
+
+- Search results carry a `snippet`, not the full `content`, to keep responses small. For
+  full-text hits it comes from `ts_headline`, so it shows the matched term; otherwise it is
+  the best chunk, trimmed.
+- `client_name` tells the advisor whose document it is without a second request.
+- Optional `client_id` restricts document results to one client.
 - Optional `type=client|document` restricts the search.
 - Optional `limit` (default 10, max 50) applies **per type**, so many matching clients
   cannot push out every document.
@@ -95,8 +110,9 @@ A flat array, as the brief specifies. Each item has a `type` discriminator:
 
 ### Clients: lexical
 
-The query is split on whitespace and every token must occur in `search_text`. So
-`john neviswealth` and `Nevis Wealth` both find the example client. `%`, `_` and `\`
+The query is split on whitespace, punctuation around each token is stripped, and every token
+must occur in `search_text`. So `john neviswealth`, `Nevis Wealth` and `Doe, John` all find
+the example client. `%`, `_` and `\`
 are escaped. Score depends on where the tokens match:
 
 | All tokens found in | Score |
@@ -112,16 +128,22 @@ emails have no useful meaning to embed, and advisors expect literal matches.
 
 1. **Semantic.** Embed the query, take each document's best chunk by cosine similarity,
    and drop those below a threshold.
-2. **Full-text.** `websearch_to_tsquery('english', q)` over title and content. This
-   catches exact identifiers such as `W-8BEN`, which embeddings handle poorly.
+2. **Full-text.** `plainto_tsquery('english', q)` over title and content. This catches exact
+   identifiers such as `W-8BEN`, which embeddings handle poorly. `websearch_to_tsquery` is
+   avoided because it exposes operators: `-bill` would return every document without "bill".
 3. **Fusion.** Reciprocal Rank Fusion, `sum(1 / (60 + rank))`. It uses only ranks, so
-   cosine similarity and `ts_rank` never have to share a scale.
+   cosine similarity and `ts_rank` never have to share a scale. Ties are common (a hit that is
+   first in only one list always scores 1/61), so they are broken by full-text hit first,
+   then similarity, then id.
 
 The threshold matters because nearest-neighbour search always returns something: without
 it, `NevisWealth` would return every document. **[to validate]** The model (starting from
 `BAAI/bge-small-en-v1.5`, 384 dimensions) and the threshold will be chosen on a small
 labelled query set that includes unrelated queries, and that set stays in the repo as a
-test.
+test. This runs before the schema is created, because the vector dimension depends on it.
+It also settles whether the model needs a query prefix. If no threshold separates related
+from unrelated queries, the next steps are a second model of similar size, then a small
+domain synonym list.
 
 ### Combining the two
 
@@ -130,9 +152,10 @@ and the two scores are not comparable. **`score` is only meaningful within one t
 
 ### Chunking
 
-Overlapping windows of about 200 words, with the title prepended before embedding.
-Small chunks keep one relevant sentence from being averaged away in a long document, and
-stay under the model's 512-token limit, beyond which text is silently ignored.
+Overlapping windows measured with the **model's own tokenizer**, with the title prepended
+before embedding. Small chunks keep one relevant sentence from being averaged away in a long
+document. Counting words is not enough: account numbers and IBANs split into many tokens, and
+text beyond the model's 512-token limit is silently ignored.
 
 ### No vector index yet
 
@@ -143,8 +166,9 @@ at which that happens has not been measured.
 
 ## 6. Writing documents
 
-Chunks are embedded **before** the transaction opens; the document and its chunks are then
-inserted together. A document is therefore searchable as soon as `201` is returned, and is
+The client lookup finishes its own transaction first, then chunks are embedded with no
+transaction open, then the document and its chunks are inserted together. A foreign-key
+violation at that point also maps to 404. A document is therefore searchable as soon as `201` is returned, and is
 never stored without its embeddings. The cost is a slower `POST` for long documents, bounded
 by the content limit. A queue would fix that but add a worker and an "indexing" state.
 
@@ -155,6 +179,11 @@ by the content limit. A queue would fix that but add a worker and an "indexing" 
 
 - Computed on request, so creating a document never waits for or depends on an LLM.
 - LLM summaries are stored. Documents are immutable, so they never go stale.
+- The Claude call has a 20 s timeout, one retry, low effort and a generous `max_tokens`,
+  because thinking counts towards that limit. The SDK defaults (10 minutes, two retries)
+  could block a request for half an hour. No database connection is held during the call.
+- The extractive summary picks the highest-scoring sentences by the frequency of their
+  non-stop-words, normalised by length, and returns them in document order.
 - With no key, or on a timeout, API error, refusal or truncated answer, the extractive
   summary is returned and **not** stored, so a later request tries the LLM again.
 - Default model `claude-opus-5-6`, configurable. It requires 30-day data retention at
@@ -177,18 +206,23 @@ PostgreSQL is not mocked, because most of the search logic is SQL.
 
 - One email belongs to one client. Households that share an address would need this relaxed.
 - English content: both the model and the full-text configuration are English.
+- A query mixing a person and a topic (`John Doe utility bill`) is not interpreted: it can
+  return other clients' utility bills. The `client_id` filter covers this case explicitly.
+- One- and two-letter queries match many clients and cannot use the trigram index.
 - No typo tolerance for clients. The trigram index already in place makes it a small addition.
 - Before production: authentication, per-advisor data isolation, audit logging, rate
   limits, background indexing.
 
 ## 10. Delivery plan
 
-One commit per step, with independent reviews after steps 3, 5 and 7.
+One commit per step, with independent reviews after steps 4, 6 and 8.
 
-1. Project skeleton, settings, Docker Compose, health check
-2. Schema and migrations
-3. Client and document endpoints
-4. Client search
-5. Chunking, embeddings, hybrid document search, relevance set
-6. Summaries
-7. README with real example responses, API docs, clean-checkout run
+1. Relevance measurement: model, query prefix, threshold
+2. Project skeleton, settings, Docker Compose, health check. The model is baked into the
+   image, so the first request is fast and works offline; migrations run on start
+3. Schema and migrations
+4. Client and document endpoints
+5. Client search
+6. Chunking, embeddings, hybrid document search, relevance set as tests
+7. Summaries
+8. README with real example responses, API docs, clean-checkout run
