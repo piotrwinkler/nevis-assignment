@@ -12,10 +12,10 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api import clients, documents, health, search, summaries
 from app.api.dependencies import Summarizer
-from app.concepts import ConceptIndex
 from app.config import Settings
 from app.embeddings.embedder import Embedder, LocalEmbedder
 from app.schemas import Problem, ValidationProblem
+from app.search.concepts import ConceptIndex
 
 logger = logging.getLogger(__name__)
 

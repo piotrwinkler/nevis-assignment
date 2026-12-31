@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from app.fusion import fuse
+from app.search.fusion import fuse
 
 A, B, C = (UUID(int=i) for i in (1, 2, 3))
 

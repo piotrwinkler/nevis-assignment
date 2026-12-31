@@ -5,8 +5,8 @@ from typing import Annotated, Protocol
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.concepts import ConceptIndex
 from app.embeddings.embedder import Embedder
+from app.search.concepts import ConceptIndex
 
 
 class Summarizer(Protocol):
