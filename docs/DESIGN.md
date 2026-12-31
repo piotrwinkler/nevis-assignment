@@ -100,7 +100,7 @@ A flat array, as the brief specifies. Each item has a `type` discriminator:
   full-text hits it comes from `ts_headline`, so it shows the matched term; otherwise it is
   the best chunk, trimmed.
 - `client_name` tells the advisor whose document it is without a second request.
-- Optional `client_id` restricts document results to one client.
+- Optional `client_id` restricts results to one client and their documents.
 - Optional `type=client|document` restricts the search.
 - Optional `limit` (default 10, max 50) applies **per type**, so many matching clients
   cannot push out every document.
@@ -125,7 +125,8 @@ emails have no useful meaning to embed, and advisors expect literal matches.
 
 ### Documents: hybrid
 
-1. **Semantic.** Embed the query, take each document's best chunk by cosine similarity,
+1. **Semantic.** (Skipped when the query contains `@`: an email address has no meaning to
+   compare, but does resemble identity documents.) Embed the query, take each document's best chunk by cosine similarity,
    and drop those below a threshold.
 2. **Full-text.** `plainto_tsquery('english', q)` over title and content. This catches exact
    identifiers such as `W-8BEN`, which embeddings handle poorly. `websearch_to_tsquery` is
@@ -155,8 +156,9 @@ bill, bank statement, tenancy agreement, ...):
 
 1. The query is compared with the concept names by embedding, so `address proof` and
    `proof of residence` both match without listing every wording.
-2. If a concept matches, its example terms are embedded too, and a document may qualify
-   through any of them.
+2. If a concept matches, documents are compared with its example terms **instead of** the
+   query. Comparing with both was worse: the wording of `proof of income` is closest to a
+   tax *certificate*, which then outranked the payslip.
 
 `sentence-transformers/all-MiniLM-L6-v2` (384 dimensions, no query prefix) was chosen
 because its scores separate best. Unrelated queries stay below 0.45 similarity to every
@@ -170,8 +172,9 @@ concept, while with `bge-small` and `gte-base` they reach 0.64 and 0.79.
 | gte-base | 0.63 | 0.54 |
 
 Final thresholds, chosen on the tuning queries: 0.60 for a query to match a concept, 0.30
-for a document to match the query, 0.45 for a document to match a concept's example. After
-this comparison each concept was given two or three names, some of them close to held-out
+for a document to match the query, 0.40 for a document to match a concept's example. The
+last one is low enough to work when a title says nothing (`Scan 7`). After the comparison
+in the table each concept was given two or three names, some of them close to held-out
 queries, so later scores on that set are a regression check and not an unbiased estimate.
 
 The set is small and hand-written, so these numbers justify the choice between models;

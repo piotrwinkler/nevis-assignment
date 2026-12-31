@@ -9,7 +9,8 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
-from app import clients, documents
+from app import clients, documents, search
+from app.concepts import ConceptIndex
 from app.config import Settings
 from app.dependencies import SessionDep
 from app.embedding import Embedder, LocalEmbedder
@@ -39,6 +40,7 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
         app.state.embedder = embedder or LocalEmbedder(
             settings.embedding_cache_dir, offline=settings.embedding_offline
         )
+        app.state.concepts = ConceptIndex(app.state.embedder)
         yield
         engine.dispose()
 
@@ -51,6 +53,7 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.include_router(clients.router)
     app.include_router(documents.router)
+    app.include_router(search.router)
 
     @app.get(
         "/health",

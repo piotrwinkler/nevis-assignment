@@ -21,7 +21,10 @@ DATABASE_URL = os.environ.get(
 
 
 class FakeEmbedder:
-    """Texts are similar when they share words. Fast, and predictable enough to assert on."""
+    """Texts are similar when they share words. Fast and repeatable.
+
+    Words are hashed into a few hundred slots, so two unrelated words occasionally collide.
+    """
 
     def embed(self, texts: Sequence[str]) -> list[list[float]]:
         vectors = []
