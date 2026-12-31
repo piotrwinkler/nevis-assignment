@@ -1,4 +1,4 @@
-from app.chunking import chunk_text
+from app.embeddings.chunking import chunk_text
 
 
 def one_per_word(words: list[str]) -> list[int]:

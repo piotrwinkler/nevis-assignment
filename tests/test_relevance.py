@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.embedding import embed_document
+from app.embeddings.embedder import embed_document
 from app.main import create_app
 
 from .conftest import DATABASE_URL

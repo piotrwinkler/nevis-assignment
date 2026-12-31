@@ -6,7 +6,7 @@ from fastapi import Depends, Request
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.concepts import ConceptIndex
-from app.embedding import Embedder
+from app.embeddings.embedder import Embedder
 
 
 class Summarizer(Protocol):

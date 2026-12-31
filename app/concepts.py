@@ -7,7 +7,7 @@ matched to the names by embedding similarity, so close variants need no entry of
 
 from dataclasses import dataclass
 
-from app.embedding import Embedder
+from app.embeddings.embedder import Embedder
 
 
 @dataclass(frozen=True)

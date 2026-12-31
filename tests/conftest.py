@@ -10,8 +10,8 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import make_url
 
-from app.chunking import chunk_text
 from app.config import Settings
+from app.embeddings.chunking import chunk_text
 from app.main import create_app
 from app.models import EMBEDDING_DIMENSIONS
 

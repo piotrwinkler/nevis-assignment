@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.concepts import ConceptIndex
 from app.dependencies import ConceptsDep, EmbedderDep, SessionsDep
-from app.embedding import Embedder
+from app.embeddings.embedder import Embedder
 from app.fusion import fuse
 from app.models import Client, Document, DocumentChunk
 from app.schemas import ClientHit, DocumentHit, DocumentListing, SearchHit, Trimmed

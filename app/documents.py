@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.dependencies import EmbedderDep, SessionsDep
-from app.embedding import embed_document
+from app.embeddings.embedder import embed_document
 from app.models import Client, Document, DocumentChunk
 from app.schemas import DocumentCreate, DocumentOut, Problem
 

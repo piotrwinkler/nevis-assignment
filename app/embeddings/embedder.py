@@ -7,7 +7,7 @@ from typing import Protocol
 
 from fastembed import TextEmbedding
 
-from app.chunking import chunk_text
+from app.embeddings.chunking import chunk_text
 
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 

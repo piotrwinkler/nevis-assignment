@@ -14,7 +14,7 @@ from app import clients, documents, search, summaries
 from app.concepts import ConceptIndex
 from app.config import Settings
 from app.dependencies import SessionsDep, Summarizer
-from app.embedding import Embedder, LocalEmbedder
+from app.embeddings.embedder import Embedder, LocalEmbedder
 from app.schemas import Problem, ValidationProblem
 
 logger = logging.getLogger(__name__)
