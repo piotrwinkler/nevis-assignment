@@ -123,6 +123,48 @@ def test_email_query_does_not_return_unrelated_documents(find, add_client, add_d
     assert document_ids(find("john.doe@example.com")) == []
 
 
+def test_exact_code_shown_when_only_part_of_the_query_is_in_the_content(
+    find, add_client, add_document
+):
+    filler = "nothing of interest is written here " * 20
+    add_document(add_client(), "Passport scan", f"{filler} Margaret Holloway {filler}")
+    [hit] = find("passport holloway")
+    assert "Holloway" in hit["snippet"]
+
+
+def test_snippet_of_unbroken_text_is_not_empty(find, add_client, add_document):
+    add_document(add_client(), "Barcode", "x" * 5000)
+    [hit] = find("barcode")
+    assert hit["snippet"]
+
+
+def test_full_text_match_in_title_ranks_above_content(find, add_client, add_document):
+    # The "@" switches semantic ranking off, so only the full-text order is visible.
+    john = add_client("Zed", "Zed")
+    for _ in range(3):  # repeated, so that a random order would hardly pass
+        add_document(john, "Letter", "Please write to ana@example.com about the invoice")
+        add_document(john, "Invoice for ana@example.com", "Please see attached")
+    hits = find("invoice ana@example.com")
+    titles = [hit["document"]["title"] for hit in hits]
+    assert titles == ["Invoice for ana@example.com"] * 3 + ["Letter"] * 3
+
+
+def test_closer_meaning_ranks_higher(find, add_client, add_document):
+    # No document contains every word, so only the semantic order is visible.
+    john = add_client()
+    weak = add_document(john, "Garden", "violet")
+    strong = add_document(john, "Garden", "violet orange turquoise")
+    middle = add_document(john, "Garden", "violet orange fences")
+    assert document_ids(find("violet orange turquoise magenta")) == [strong, middle, weak]
+
+
+def test_snippet_is_the_closest_part_of_a_long_document(find, add_client, add_document):
+    # The first part would qualify too, but resembles the query less.
+    add_document(add_client(), "Garden", "violet " * 200 + "violet orange " * 150)
+    [hit] = find("violet orange turquoise")
+    assert "violet orange" in hit["snippet"]
+
+
 # --- Combined
 
 

@@ -48,7 +48,7 @@ class ClientOut(BaseModel):
     id: UUID
     first_name: str
     last_name: str
-    email: str
+    email: Annotated[str, Field(json_schema_extra={"format": "email"})]
     description: str | None
     social_links: list[str]
     created_at: datetime
@@ -125,3 +125,13 @@ SearchHit = Annotated[ClientHit | DocumentHit, Field(discriminator="type")]
 
 class Problem(BaseModel):
     detail: str
+
+
+class FieldProblem(BaseModel):
+    type: str
+    loc: list[str | int]
+    msg: str
+
+
+class ValidationProblem(BaseModel):
+    detail: list[FieldProblem]

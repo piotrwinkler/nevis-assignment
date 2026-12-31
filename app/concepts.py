@@ -43,10 +43,10 @@ CONCEPTS: tuple[Concept, ...] = (
 class ConceptIndex:
     """Finds the concepts a query refers to, by comparing it with their embedded names."""
 
-    def __init__(self, embedder: Embedder, concepts: tuple[Concept, ...] = CONCEPTS) -> None:
+    def __init__(self, embedder: Embedder) -> None:
         self._entries = [
             (embedder.embed(concept.names), embedder.embed(concept.examples))
-            for concept in concepts
+            for concept in CONCEPTS
         ]
 
     def examples_for(self, query: list[float], *, threshold: float) -> list[list[float]]:

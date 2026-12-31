@@ -3,19 +3,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import anthropic
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, TimeoutError
 from sqlalchemy.orm import sessionmaker
 
 from app import clients, documents, search, summaries
 from app.concepts import ConceptIndex
 from app.config import Settings
-from app.dependencies import SessionDep, Summarizer
+from app.dependencies import SessionsDep, Summarizer
 from app.embedding import Embedder, LocalEmbedder
-from app.schemas import Problem
+from app.schemas import Problem, ValidationProblem
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,11 @@ def _validation_error(_: Request, error: RequestValidationError) -> JSONResponse
     """
     detail = [{key: e[key] for key in ("type", "loc", "msg")} for e in error.errors()]
     return JSONResponse({"detail": detail}, status_code=422)
+
+
+def _database_unavailable(_: Request, error: Exception) -> JSONResponse:
+    logger.error("Database unavailable: %s", error)
+    return JSONResponse({"detail": "Database unavailable"}, status_code=503)
 
 
 def _summarizer(settings: Settings) -> Summarizer | None:
@@ -43,7 +48,11 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine = create_engine(settings.database_url, pool_pre_ping=True)
+        engine = create_engine(
+            settings.database_url,
+            pool_pre_ping=True,
+            hide_parameters=True,  # error messages would otherwise contain client data
+        )
         app.state.sessions = sessionmaker(engine, expire_on_commit=False)
         app.state.embedder = embedder or LocalEmbedder(
             settings.embedding_cache_dir, offline=settings.embedding_offline
@@ -60,22 +69,22 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
         lifespan=lifespan,
     )
     app.add_exception_handler(RequestValidationError, _validation_error)
-    app.include_router(clients.router)
-    app.include_router(documents.router)
-    app.include_router(summaries.router)
-    app.include_router(search.router)
+    app.add_exception_handler(OperationalError, _database_unavailable)
+    app.add_exception_handler(TimeoutError, _database_unavailable)  # no free connection
+    for module in (clients, documents, summaries, search):
+        app.include_router(
+            module.router,
+            responses={422: {"model": ValidationProblem, "description": "Invalid input"}},
+        )
 
     @app.get(
         "/health",
         tags=["operations"],
         responses={503: {"model": Problem, "description": "The database is unreachable"}},
     )
-    def health(session: SessionDep) -> dict[str, str]:
-        try:
+    def health(sessions: SessionsDep) -> dict[str, str]:
+        with sessions() as session:
             session.execute(text("SELECT 1"))
-        except OperationalError as error:
-            logger.warning("Health check failed: %s", error)
-            raise HTTPException(503, "Database unreachable") from error
         return {"status": "ok"}
 
     return app

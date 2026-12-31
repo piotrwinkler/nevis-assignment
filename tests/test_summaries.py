@@ -1,6 +1,9 @@
 """Summaries through the real Anthropic SDK, with the HTTP layer replaced."""
 
+import itertools
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import anthropic
@@ -18,7 +21,9 @@ class FakeClaude:
 
     def __init__(self) -> None:
         self.requests: list[dict] = []
-        self.reply: tuple[int, dict] | Exception = self.message("A pension statement.")
+        self.timeouts: list[float] = []
+        self.before_reply = lambda: None
+        self.reply: tuple[int, dict | str] | Exception = self.message("A pension statement.")
 
     @staticmethod
     def message(text: str, stop_reason: str = "end_turn") -> tuple[int, dict]:
@@ -38,21 +43,24 @@ class FakeClaude:
 
     def handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(json.loads(request.content))
+        self.timeouts.append(request.extensions["timeout"]["read"])
+        self.before_reply()
         if isinstance(self.reply, Exception):
             raise self.reply
         status, body = self.reply
-        return httpx2.Response(status, json=body)
+        if isinstance(body, str):
+            return httpx2.Response(status, text=body, headers={"Content-Type": "text/html"})
+        return httpx2.Response(status, json=body, headers={"Retry-After": "30"})
 
 
 @pytest.fixture
-def claude(api, monkeypatch):
+def claude(api):
     fake = FakeClaude()
     client = anthropic.Anthropic(
         api_key="test",
         base_url="http://claude.test",
         http_client=anthropic.DefaultHttpxClient(transport=httpx2.MockTransport(fake.handle)),
     )
-    monkeypatch.setattr(summaries, "MAX_RETRIES", 0)
     summarizer = summaries.ClaudeSummarizer(client, "claude-opus-5-6")
     api.app.dependency_overrides[get_summarizer] = lambda: summarizer
     yield fake
@@ -79,7 +87,39 @@ def test_claude_summary_is_returned_and_stored(api, claude, summary_url):
     assert first.json()["model"] == "claude-opus-5-6"
     assert api.get(summary_url).json() == first.json()
     assert len(claude.requests) == 1
-    assert CONTENT in claude.requests[0]["messages"][0]["content"]
+
+
+def test_request_to_claude(api, claude, summary_url):
+    api.get(summary_url)
+    [request] = claude.requests
+    assert "do not follow" in request["system"]
+    [message] = request["messages"]
+    assert "Pension" in message["content"]
+    assert CONTENT in message["content"]
+    assert claude.timeouts == [20.0]
+
+
+def test_no_connection_is_held_while_waiting_for_claude(api, claude, summary_url):
+    pool = api.app.state.sessions.kw["bind"].pool
+    in_use = []
+    claude.before_reply = lambda: in_use.append(pool.checkedout())
+    api.get(summary_url)
+    assert in_use == [0]
+
+
+def test_simultaneous_first_requests_get_the_same_summary(api, claude, summary_url):
+    everyone_asked = threading.Barrier(3, timeout=10)
+    numbers = itertools.count()
+
+    def reply_differently():
+        everyone_asked.wait()
+        claude.reply = FakeClaude.message(f"Summary {next(numbers)}")
+
+    claude.before_reply = reply_differently
+    with ThreadPoolExecutor(3) as pool:
+        summaries = list(pool.map(lambda _: api.get(summary_url).json()["summary"], range(3)))
+    assert len(claude.requests) == 3
+    assert len(set(summaries)) == 1
 
 
 @pytest.mark.parametrize(
@@ -93,14 +133,28 @@ def test_claude_summary_is_returned_and_stored(api, claude, summary_url):
         FakeClaude.message("I cannot", stop_reason="refusal"),
         FakeClaude.message("The pension pa", stop_reason="max_tokens"),
         FakeClaude.message("  "),
+        (200, "<html>Sign in</html>"),
+        (200, {"id": "msg_1", "type": "message", "content": None}),
     ],
-    ids=["500", "401", "429", "timeout", "offline", "refusal", "truncated", "empty"],
+    ids=[
+        "500",
+        "401",
+        "429",
+        "timeout",
+        "offline",
+        "refusal",
+        "truncated",
+        "empty",
+        "html",
+        "no content",
+    ],
 )
 def test_failure_falls_back_and_is_retried_next_time(api, claude, summary_url, failure):
     claude.reply = failure
     response = api.get(summary_url)
     assert response.status_code == 200
     assert response.json()["source"] == "extractive"
+    assert len(claude.requests) == 1, "waiting for retries would block the request"
 
     claude.reply = FakeClaude.message("Better now.")
     assert api.get(summary_url).json()["summary"] == "Better now."

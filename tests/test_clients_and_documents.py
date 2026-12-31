@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
+import psycopg
 import pytest
 
 JOHN = {"first_name": "John", "last_name": "Doe", "email": "john.doe@neviswealth.com"}
@@ -116,6 +117,45 @@ def test_document_for_unknown_client(api):
     assert response.status_code == 404
 
 
+@pytest.fixture
+def while_embedding(api):
+    """Run a callback each time the application embeds text."""
+    original = api.app.state.embedder
+
+    def install(callback):
+        class Embedder(type(original)):
+            def embed(self, texts):
+                callback()
+                return super().embed(texts)
+
+        api.app.state.embedder = Embedder()
+
+    yield install
+    api.app.state.embedder = original
+
+
+def test_client_removed_while_the_document_is_being_embedded(
+    api, database, add_client, while_embedding
+):
+    client_id = add_client()
+
+    def remove_client():
+        with psycopg.connect(database) as connection:
+            connection.execute("DELETE FROM clients")
+
+    while_embedding(remove_client)
+    response = api.post(f"/clients/{client_id}/documents", json={"title": "T", "content": "C"})
+    assert response.status_code == 404
+
+
+def test_no_connection_is_held_while_embedding(api, add_client, add_document, while_embedding):
+    pool = api.app.state.sessions.kw["bind"].pool
+    in_use = []
+    while_embedding(lambda: in_use.append(pool.checkedout()))
+    add_document(add_client(), "T", "C")
+    assert in_use == [0]
+
+
 def test_longest_allowed_document(api, add_client, add_document):
     unique_words = " ".join(f"w{i}" for i in range(20_000))[:100_000]
     add_document(add_client(), "Long", unique_words)
@@ -123,7 +163,3 @@ def test_longest_allowed_document(api, add_client, add_document):
 
 def test_unknown_document(api):
     assert api.get(f"/documents/{uuid4()}").status_code == 404
-
-
-def test_health(api):
-    assert api.get("/health").json() == {"status": "ok"}

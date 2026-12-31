@@ -3,11 +3,14 @@
 The first run downloads the model (about 90 MB).
 """
 
+from copy import copy
+
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.embedding import embed_document
 from app.main import create_app
 
 from .conftest import DATABASE_URL
@@ -119,6 +122,8 @@ def test_expected_documents_come_first(find, query, expected):
         "weather in Tokyo",
         "guitar lessons",
         "quantum physics",
+        "car repair invoice",
+        "used car for sale",
         "asdfghjkl",
         "maria.lopez@example.org",
     ],
@@ -127,7 +132,33 @@ def test_unrelated_queries_find_nothing(find, query):
     assert find(query) == []
 
 
-# Placed last: it adds a second utility bill.
+@pytest.mark.parametrize(
+    "query", ["residency proof", "evidence of address", "address verification"]
+)
+def test_concepts_are_recognised_in_other_words(find, query):
+    assert set(find(query)[:2]) == {"utility bill", "lease"}
+
+
+def test_model_never_receives_more_than_it_can_read(api):
+    embedder = api.app.state.embedder
+    seen = []
+
+    class Recorder:
+        split = staticmethod(embedder.split)
+
+        def embed(self, texts):
+            seen.extend(texts)
+            return embedder.embed(texts)
+
+    content = "Account GB29NWBK60161331926819, balance 1,204,998.17; ref 0x9f3a/77-B. " * 100
+    embed_document(Recorder(), "Ref. 0123456789 " * 18, content)
+    tokenizer = copy(embedder._model.model.tokenizer)
+    tokenizer.no_truncation()
+    assert len(seen) > 10
+    assert max(len(tokenizer.encode(text).ids) for text in seen) <= 256
+
+
+# The remaining tests add documents of their own, so they come after the tests of the fixed set.
 def test_brief_example_does_not_depend_on_the_title(api):
     maria = {"first_name": "Maria", "last_name": "Lopez", "email": "maria@example.com"}
     client_id = api.post("/clients", json=maria).json()["id"]
@@ -135,3 +166,26 @@ def test_brief_example_does_not_depend_on_the_title(api):
     document = api.post(f"/clients/{client_id}/documents", json=body).json()
     hits = api.get("/search", params={"q": "address proof", "client_id": client_id}).json()
     assert [hit["document"]["id"] for hit in hits] == [document["id"]]
+
+
+def test_direct_answer_is_found_next_to_concept_examples(api):
+    ann = {"first_name": "Ann", "last_name": "Smith", "email": "ann@example.com"}
+    client_id = api.post("/clients", json=ann).json()["id"]
+    letter = {
+        "title": "Address verification letter",
+        "content": "We confirm that the person named above lives at the address on our records.",
+    }
+    bill = {"title": "Electricity", "content": "Utility bill for 14 Harbour Street."}
+    for body in (letter, bill):
+        api.post(f"/clients/{client_id}/documents", json=body)
+    hits = api.get("/search", params={"q": "address proof", "client_id": client_id}).json()
+    assert {hit["document"]["title"] for hit in hits} == {letter["title"], bill["title"]}
+
+
+def test_loosely_related_document_is_not_an_example_of_a_concept(api):
+    eve = {"first_name": "Eve", "last_name": "Adams", "email": "eve@example.com"}
+    client_id = api.post("/clients", json=eve).json()["id"]
+    body = {"title": "Scan 8", "content": DOCUMENTS["mortgage"]}
+    assert api.post(f"/clients/{client_id}/documents", json=body).status_code == 201
+    params = {"q": "address proof", "client_id": client_id, "type": "document"}
+    assert api.get("/search", params=params).json() == []

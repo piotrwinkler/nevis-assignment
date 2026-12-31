@@ -21,4 +21,5 @@ COPY app app
 RUN useradd --system --no-create-home api
 USER api
 EXPOSE 8000
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# No access log: search queries are part of the URL and contain names of clients.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]

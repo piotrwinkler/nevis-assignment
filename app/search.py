@@ -2,17 +2,16 @@
 
 import re
 from dataclasses import dataclass
-from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
-from sqlalchemy import ColumnElement, and_, case, func, or_, select
-from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy import ColumnElement, Text, and_, case, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import TSQUERY, distinct_on
 from sqlalchemy.orm import Session, joinedload
 
 from app.concepts import ConceptIndex
-from app.dependencies import ConceptsDep, EmbedderDep, SessionDep
+from app.dependencies import ConceptsDep, EmbedderDep, SessionsDep
 from app.embedding import Embedder
 from app.fusion import fuse
 from app.models import Client, Document, DocumentChunk
@@ -22,17 +21,12 @@ from app.schemas import ClientHit, DocumentHit, DocumentListing, SearchHit, Trim
 CONCEPT_THRESHOLD = 0.60  # query and concept name
 QUERY_THRESHOLD = 0.30  # query and document chunk
 EXAMPLE_THRESHOLD = 0.40  # concept example and document chunk
+QUERY_THRESHOLD_WITH_CONCEPT = 0.45  # query and chunk, when the query names a concept
 
 # How deep each document ranking goes before they are merged. Above the largest `limit`.
 CANDIDATES = 100
-SNIPPET_CHARS = 300
 
 router = APIRouter(tags=["search"])
-
-
-class ResultType(StrEnum):
-    client = "client"
-    document = "document"
 
 
 @router.get("/search")
@@ -48,10 +42,12 @@ def search(
             },
         ),
     ],
-    session: SessionDep,
+    sessions: SessionsDep,
     embedder: EmbedderDep,
     concepts: ConceptsDep,
-    type: Annotated[ResultType | None, Query(description="Return only this type")] = None,
+    type: Annotated[
+        Literal["client", "document"] | None, Query(description="Return only this type")
+    ] = None,
     client_id: Annotated[
         UUID | None, Query(description="Return only this client and their documents")
     ] = None,
@@ -60,10 +56,11 @@ def search(
     """Clients come first, because a literal match on a client is strong evidence, followed by
     documents. Each group is ordered best first; scores are not comparable between groups."""
     hits: list[SearchHit] = []
-    if type != ResultType.document:
-        hits += find_clients(session, q, client_id, limit)
-    if type != ResultType.client:
-        hits += find_documents(session, q, client_id, limit, embedder, concepts)
+    with sessions() as session:
+        if type != "document":
+            hits += find_clients(session, q, client_id, limit)
+        if type != "client":
+            hits += find_documents(session, q, client_id, limit, embedder, concepts)
     return hits
 
 
@@ -145,7 +142,11 @@ def find_documents(
     results = []
     for hit in fused:
         document, headline = documents[hit.document_id]
-        snippet = headline if hit.full_text_match else _shorten(best_chunk[hit.document_id])
+        if hit.full_text_match:
+            # The headline is empty when the content is one very long unbroken string.
+            snippet = headline.strip() or document.content[:300]
+        else:
+            snippet = best_chunk[hit.document_id]
         results.append(
             DocumentHit(
                 score=round(hit.score, 4),
@@ -189,22 +190,23 @@ def _semantic_ranking(
 ) -> list[SemanticHit]:
     """Documents ranked by their best chunk.
 
-    Chunks are compared with the query, or with a concept's examples when the query names a
-    concept. Not with both: the wording of "proof of income" is closest to certificates.
+    When the query names a concept, a chunk may also qualify by resembling one of its examples.
+    It must then resemble the query itself more closely than usual, because names such as
+    "proof of income" are worded like any certificate.
     """
     if "@" in query:
         return []  # an email address has no meaning to compare
 
     [vector] = embedder.embed([query])
     examples = concepts.examples_for(vector, threshold=CONCEPT_THRESHOLD)
-    targets, threshold = (examples, EXAMPLE_THRESHOLD) if examples else ([vector], QUERY_THRESHOLD)
+    limits = [(vector, QUERY_THRESHOLD_WITH_CONCEPT if examples else QUERY_THRESHOLD)]
+    limits += [(example, EXAMPLE_THRESHOLD) for example in examples]
 
-    # `least` over one distance per target, so the closest target counts.
-    distance = func.least(*(DocumentChunk.embedding.cosine_distance(t) for t in targets))
-    similarity = (1 - distance).label("similarity")
+    scores = [(1 - DocumentChunk.embedding.cosine_distance(v), minimum) for v, minimum in limits]
+    similarity = func.greatest(*(score for score, _ in scores)).label("similarity")
     chunks = (
         select(DocumentChunk.document_id, DocumentChunk.text, similarity)
-        .where(similarity >= threshold)
+        .where(or_(*(score >= minimum for score, minimum in scores)))
         .ext(distinct_on(DocumentChunk.document_id))
         .order_by(DocumentChunk.document_id, similarity.desc(), DocumentChunk.position)
     )
@@ -220,11 +222,9 @@ def _semantic_ranking(
 
 
 def _headline(query: str) -> ColumnElement[str]:
+    """The part of the content with most of the query's words, or its beginning if the query
+    matched the title only."""
+    # Any word instead of all of them: some may occur only in the title.
+    any_word = cast(func.replace(cast(_tsquery(query), Text), "&", "|"), TSQUERY)
     options = 'MaxFragments=1, MinWords=15, MaxWords=40, StartSel="", StopSel=""'
-    return func.ts_headline("english", Document.content, _tsquery(query), options)
-
-
-def _shorten(text: str) -> str:
-    if len(text) <= SNIPPET_CHARS:
-        return text
-    return text[: SNIPPET_CHARS - 1].rsplit(maxsplit=1)[0] + "…"
+    return func.ts_headline("english", Document.content, any_word, options)
