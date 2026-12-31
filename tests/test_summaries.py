@@ -11,8 +11,8 @@ import httpx2
 import psycopg
 import pytest
 
-from app.api import summaries
 from app.api.dependencies import get_summarizer
+from app.summaries.claude import ClaudeSummarizer
 
 CONTENT = "The pension pays 28,000 GBP a year. It starts at age 67. Lunch was served."
 
@@ -62,7 +62,7 @@ def claude(api):
         base_url="http://claude.test",
         http_client=anthropic.DefaultHttpxClient(transport=httpx2.MockTransport(fake.handle)),
     )
-    summarizer = summaries.ClaudeSummarizer(client, "claude-opus-5-6")
+    summarizer = ClaudeSummarizer(client, "claude-opus-5-6")
     api.app.dependency_overrides[get_summarizer] = lambda: summarizer
     yield fake
     api.app.dependency_overrides.clear()

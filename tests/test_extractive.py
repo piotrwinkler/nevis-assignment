@@ -1,4 +1,4 @@
-from app.extractive import extractive_summary
+from app.summaries.extractive import extractive_summary
 
 
 def test_short_text_is_returned_unchanged():

@@ -16,6 +16,7 @@ from app.config import Settings
 from app.embeddings.embedder import Embedder, LocalEmbedder
 from app.schemas import Problem, ValidationProblem
 from app.search.concepts import ConceptIndex
+from app.summaries.claude import ClaudeSummarizer
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ def _summarizer(settings: Settings) -> Summarizer | None:
     if settings.anthropic_api_key is None:
         return None
     client = anthropic.Anthropic(api_key=settings.anthropic_api_key.get_secret_value())
-    return summaries.ClaudeSummarizer(client, settings.summary_model)
+    return ClaudeSummarizer(client, settings.summary_model)
 
 
 def create_app(settings: Settings | None = None, embedder: Embedder | None = None) -> FastAPI:
