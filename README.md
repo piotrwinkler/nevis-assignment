@@ -131,6 +131,8 @@ curl -s localhost:8000/documents/DOCUMENT_ID/summary
 | `GET /search` | Search | 200, 422 |
 | `GET /health` | Check the service and its database | 200, 503 |
 
+Every endpoint returns 503 when the database is unavailable.
+
 `GET /search` parameters:
 
 | Parameter | Meaning |
@@ -184,4 +186,5 @@ If the model download fails with a 403 behind a proxy, set `HF_HUB_DISABLE_XET=1
   [app/concepts.py](app/concepts.py). Embedding models alone did not make that connection;
   the measurements are in the design document. Concepts missing from the list depend on
   wording alone.
+- A shared word can mislead the model: `software licence` also finds a driving licence.
 - `John Doe utility bill` is not split into a person and a topic. Use `client_id` for that.

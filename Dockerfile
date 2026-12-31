@@ -11,7 +11,8 @@ RUN uv sync --frozen --no-dev
 
 # The model becomes part of the image: no download on first use, and no network at run time.
 COPY app/__init__.py app/chunking.py app/embedding.py app/
-RUN python -c "from pathlib import Path; from app.embedding import LocalEmbedder; LocalEmbedder(Path('/srv/models'))"
+RUN python -c "from pathlib import Path; from app.embedding import LocalEmbedder; LocalEmbedder(Path('/srv/models'))" \
+    && chmod -R a+rX /srv/models
 ENV EMBEDDING_OFFLINE=true
 
 COPY alembic.ini ./
