@@ -1,7 +1,6 @@
 # Search API: design
 
-Status: reviewed, before implementation. Items marked **[to validate]** depend on a
-measurement that has not been run yet.
+Status: reviewed; model and thresholds chosen by measurement (section 5).
 
 ## 1. Goal and scope
 
@@ -137,13 +136,43 @@ emails have no useful meaning to embed, and advisors expect literal matches.
    then similarity, then id.
 
 The threshold matters because nearest-neighbour search always returns something: without
-it, `NevisWealth` would return every document. **[to validate]** The model (starting from
-`BAAI/bge-small-en-v1.5`, 384 dimensions) and the threshold will be chosen on a small
-labelled query set that includes unrelated queries, and that set stays in the repo as a
-test. This runs before the schema is created, because the vector dimension depends on it.
-It also settles whether the model needs a query prefix. If no threshold separates related
-from unrelated queries, the next steps are a second model of similar size, then a small
-domain synonym list.
+it, `NevisWealth` would return every document.
+
+#### Model choice, and why embeddings alone are not enough
+
+Seven small models were compared on 14 short documents, 18 queries with known answers and
+10 unrelated queries. The four most promising were then checked on 19 further queries that
+were not used for tuning.
+
+**No model ranked the utility bill first for `address proof`.** With `bge-small-en-v1.5`,
+the original candidate, it was not even in the top five. That a utility bill serves as
+proof of address is domain knowledge, not similarity of wording, and larger models
+(`bge-base`, `gte-base`) did not help. Two cross-encoder rerankers were tried too: one
+missed it, the other put it first by a margin too small to threshold.
+
+The fix is a short, reviewable list of **domain concepts** (`proof of address` -> utility
+bill, bank statement, tenancy agreement, ...):
+
+1. The query is compared with the concept names by embedding, so `address proof` and
+   `proof of residence` both match without listing every wording.
+2. If a concept matches, its example terms are embedded too, and a document may qualify
+   through any of them.
+
+`sentence-transformers/all-MiniLM-L6-v2` (384 dimensions, no query prefix) was chosen
+because its scores separate best. Unrelated queries stay below 0.45 similarity to every
+concept, while with `bge-small` and `gte-base` they reach 0.64 and 0.79.
+
+| Best F1 | Tuning queries | Held-out queries |
+|---|---|---|
+| MiniLM | 0.71 | 0.62 |
+| MiniLM + concepts | 0.76 | 0.65 |
+| bge-small | 0.58 | 0.57 |
+| gte-base | 0.63 | 0.54 |
+
+The set is small and hand-written, so these numbers justify the choice between models;
+they do not predict production quality. The list only helps for concepts someone has added.
+With an LLM available, expanding queries through it would remove that limit, at the price
+of latency and of sending queries to a third party.
 
 ### Combining the two
 
@@ -155,7 +184,7 @@ and the two scores are not comparable. **`score` is only meaningful within one t
 Overlapping windows measured with the **model's own tokenizer**, with the title prepended
 before embedding. Small chunks keep one relevant sentence from being averaged away in a long
 document. Counting words is not enough: account numbers and IBANs split into many tokens, and
-text beyond the model's 512-token limit is silently ignored.
+text beyond the model's 256-token limit is silently ignored.
 
 ### No vector index yet
 
@@ -217,7 +246,7 @@ PostgreSQL is not mocked, because most of the search logic is SQL.
 
 One commit per step, with independent reviews after steps 4, 6 and 8.
 
-1. Relevance measurement: model, query prefix, threshold
+1. Relevance measurement: model, query prefix, threshold (done)
 2. Project skeleton, settings, Docker Compose, health check. The model is baked into the
    image, so the first request is fast and works offline; migrations run on start
 3. Schema and migrations
