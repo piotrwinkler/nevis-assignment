@@ -2,6 +2,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import anthropic
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -9,10 +10,10 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import sessionmaker
 
-from app import clients, documents, search
+from app import clients, documents, search, summaries
 from app.concepts import ConceptIndex
 from app.config import Settings
-from app.dependencies import SessionDep
+from app.dependencies import SessionDep, Summarizer
 from app.embedding import Embedder, LocalEmbedder
 from app.schemas import Problem
 
@@ -29,6 +30,13 @@ def _validation_error(_: Request, error: RequestValidationError) -> JSONResponse
     return JSONResponse({"detail": detail}, status_code=422)
 
 
+def _summarizer(settings: Settings) -> Summarizer | None:
+    if settings.anthropic_api_key is None:
+        return None
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key.get_secret_value())
+    return summaries.ClaudeSummarizer(client, settings.summary_model)
+
+
 def create_app(settings: Settings | None = None, embedder: Embedder | None = None) -> FastAPI:
     """Build the application. Tests pass their own settings and embedder."""
     settings = settings or Settings()
@@ -41,6 +49,7 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
             settings.embedding_cache_dir, offline=settings.embedding_offline
         )
         app.state.concepts = ConceptIndex(app.state.embedder)
+        app.state.summarizer = _summarizer(settings)
         yield
         engine.dispose()
 
@@ -53,6 +62,7 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.include_router(clients.router)
     app.include_router(documents.router)
+    app.include_router(summaries.router)
     app.include_router(search.router)
 
     @app.get(

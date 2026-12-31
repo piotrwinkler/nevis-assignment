@@ -78,6 +78,16 @@ class DocumentOut(BaseModel):
     created_at: datetime
 
 
+class SummaryOut(BaseModel):
+    document_id: UUID
+    summary: str
+    source: Annotated[
+        Literal["llm", "extractive"],
+        Field(description="`extractive`: the document's own key sentences, no LLM involved"),
+    ]
+    model: Annotated[str | None, Field(description="The LLM used, if any")]
+
+
 class DocumentListing(BaseModel):
     """A document as listed in search results: no full content, but with its owner's name."""
 
