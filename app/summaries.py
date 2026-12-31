@@ -67,7 +67,11 @@ class ClaudeSummarizer:
         if response.stop_reason != "end_turn":  # refused or cut off
             logger.warning("Summary failed: stop reason %s", response.stop_reason)
             return None
-        text = "".join(block.text for block in response.content if block.type == "text")
+        text = "".join(
+            block.text
+            for block in response.content
+            if isinstance(block, anthropic.types.TextBlock) and isinstance(block.text, str)
+        )
         return text.replace("\x00", "").strip() or None
 
 
@@ -90,7 +94,9 @@ def get_summary(document_id: UUID, sessions: SessionsDep, summarizer: Summarizer
         summary = summarizer.summarize(document.title, document.content)
         if summary:
             with sessions.begin() as session:
-                document = session.get_one(Document, document_id, with_for_update=True)
+                document = session.get(Document, document_id, with_for_update=True)
+                if document is None:  # removed in the meantime
+                    raise HTTPException(404, "Document not found")
                 # A simultaneous request may have been faster; everyone gets the same summary.
                 if document.llm_summary is None:
                     document.llm_summary = summary

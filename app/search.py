@@ -222,9 +222,12 @@ def _semantic_ranking(
 
 
 def _headline(query: str) -> ColumnElement[str]:
-    """The part of the content with most of the query's words, or its beginning if the query
-    matched the title only."""
-    # Any word instead of all of them: some may occur only in the title.
-    any_word = cast(func.replace(cast(_tsquery(query), Text), "&", "|"), TSQUERY)
+    """The part of the content that matches the query, or its beginning if only the title did."""
+    all_words = _tsquery(query)
+    any_word = cast(func.replace(cast(all_words, Text), "&", "|"), TSQUERY)
+    # With `any_word` PostgreSQL shows the first occurrence of any of them, so it is only for
+    # queries whose words are split between the title and the content.
+    content_has_all = func.to_tsvector("english", Document.content).bool_op("@@")(all_words)
     options = 'MaxFragments=1, MinWords=15, MaxWords=40, StartSel="", StopSel=""'
-    return func.ts_headline("english", Document.content, any_word, options)
+    shown = case((content_has_all, all_words), else_=any_word)
+    return func.ts_headline("english", Document.content, shown, options)

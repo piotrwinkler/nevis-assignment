@@ -71,17 +71,12 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(OperationalError, _database_unavailable)
     app.add_exception_handler(TimeoutError, _database_unavailable)  # no free connection
+    unavailable = {503: {"model": Problem, "description": "The database is unavailable"}}
+    invalid = {422: {"model": ValidationProblem, "description": "Invalid input"}}
     for module in (clients, documents, summaries, search):
-        app.include_router(
-            module.router,
-            responses={422: {"model": ValidationProblem, "description": "Invalid input"}},
-        )
+        app.include_router(module.router, responses=invalid | unavailable)
 
-    @app.get(
-        "/health",
-        tags=["operations"],
-        responses={503: {"model": Problem, "description": "The database is unreachable"}},
-    )
+    @app.get("/health", tags=["operations"], responses=unavailable)
     def health(sessions: SessionsDep) -> dict[str, str]:
         with sessions() as session:
             session.execute(text("SELECT 1"))

@@ -132,6 +132,14 @@ def test_exact_code_shown_when_only_part_of_the_query_is_in_the_content(
     assert "Holloway" in hit["snippet"]
 
 
+def test_snippet_shows_the_words_together_not_the_first_of_them(find, add_client, add_document):
+    filler = "Nothing of interest is written here. " * 40
+    content = f"The bill of sale is attached. {filler} Your utility bill for March is 84 GBP."
+    add_document(add_client(), "Letter", content)
+    [hit] = find("utility bill")
+    assert "utility bill" in hit["snippet"]
+
+
 def test_snippet_of_unbroken_text_is_not_empty(find, add_client, add_document):
     add_document(add_client(), "Barcode", "x" * 5000)
     [hit] = find("barcode")

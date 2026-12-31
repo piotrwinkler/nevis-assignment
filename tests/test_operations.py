@@ -35,6 +35,13 @@ def test_unreachable_database_is_reported_as_unavailable():
         assert api.get("/search", params={"q": "bill"}).status_code == 503
 
 
+def test_every_endpoint_documents_the_outage_response(api):
+    paths = api.get("/openapi.json").json()["paths"]
+    operations = [operation for path in paths.values() for operation in path.values()]
+    assert len(operations) == 7
+    assert all("503" in operation["responses"] for operation in operations)
+
+
 def test_database_errors_do_not_expose_client_data(api, database, caplog):
     body = {"first_name": "Jane", "last_name": "Secretname", "email": "jane@example.com"}
     with psycopg.connect(database, autocommit=True) as connection:

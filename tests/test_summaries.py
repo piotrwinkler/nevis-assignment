@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import anthropic
 import httpx2
+import psycopg
 import pytest
 
 from app import summaries
@@ -135,6 +136,8 @@ def test_simultaneous_first_requests_get_the_same_summary(api, claude, summary_u
         FakeClaude.message("  "),
         (200, "<html>Sign in</html>"),
         (200, {"id": "msg_1", "type": "message", "content": None}),
+        (200, {**FakeClaude.message("")[1], "content": "abc"}),
+        (200, {**FakeClaude.message("")[1], "content": [None, {"type": "text"}]}),
     ],
     ids=[
         "500",
@@ -147,6 +150,8 @@ def test_simultaneous_first_requests_get_the_same_summary(api, claude, summary_u
         "empty",
         "html",
         "no content",
+        "text content",
+        "broken blocks",
     ],
 )
 def test_failure_falls_back_and_is_retried_next_time(api, claude, summary_url, failure):
@@ -158,6 +163,15 @@ def test_failure_falls_back_and_is_retried_next_time(api, claude, summary_url, f
 
     claude.reply = FakeClaude.message("Better now.")
     assert api.get(summary_url).json()["summary"] == "Better now."
+
+
+def test_document_removed_while_claude_is_working(api, claude, summary_url, database):
+    def remove_document():
+        with psycopg.connect(database) as connection:
+            connection.execute("DELETE FROM documents")
+
+    claude.before_reply = remove_document
+    assert api.get(summary_url).status_code == 404
 
 
 def test_client_data_stays_out_of_the_logs(api, claude, summary_url, caplog):
