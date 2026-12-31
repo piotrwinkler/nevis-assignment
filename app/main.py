@@ -11,12 +11,12 @@ from sqlalchemy.exc import OperationalError, TimeoutError
 from sqlalchemy.orm import sessionmaker
 
 from app.api import clients, documents, health, search, summaries
-from app.api.dependencies import Summarizer
 from app.config import Settings
 from app.embeddings.embedder import Embedder, LocalEmbedder
 from app.schemas import Problem, ValidationProblem
 from app.search.concepts import ConceptIndex
 from app.summaries.claude import ClaudeSummarizer
+from app.summaries.summarizer import Summarizer
 
 logger = logging.getLogger(__name__)
 

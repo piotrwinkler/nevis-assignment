@@ -1,18 +1,13 @@
 """What route handlers need. Everything here is created once, in `app.main`."""
 
-from typing import Annotated, Protocol
+from typing import Annotated
 
 from fastapi import Depends, Request
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.embeddings.embedder import Embedder
 from app.search.concepts import ConceptIndex
-
-
-class Summarizer(Protocol):
-    model: str
-
-    def summarize(self, title: str, content: str) -> str | None: ...
+from app.summaries.summarizer import Summarizer
 
 
 def get_sessions(request: Request) -> sessionmaker[Session]:
