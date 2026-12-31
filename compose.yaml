@@ -1,4 +1,21 @@
 services:
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://nevis:nevis@db:5432/nevis
+      # Optional: without a key, summaries are extractive and nothing leaves this machine.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   db:
     image: pgvector/pgvector:pg17
     environment:
