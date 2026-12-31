@@ -1,6 +1,6 @@
 import pytest
 
-from app.search import search_words
+from app.api.search import search_words
 
 
 @pytest.fixture

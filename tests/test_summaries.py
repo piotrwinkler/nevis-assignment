@@ -11,8 +11,8 @@ import httpx2
 import psycopg
 import pytest
 
-from app import summaries
-from app.dependencies import get_summarizer
+from app.api import summaries
+from app.api.dependencies import get_summarizer
 
 CONTENT = "The pension pays 28,000 GBP a year. It starts at age 67. Lunch was served."
 

@@ -3,7 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Response
 from sqlalchemy.exc import IntegrityError
 
-from app.dependencies import SessionsDep
+from app.api.dependencies import SessionsDep
 from app.models import Client
 from app.schemas import ClientCreate, ClientOut, Problem
 

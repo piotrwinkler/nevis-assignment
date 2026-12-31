@@ -10,8 +10,8 @@ from sqlalchemy import ColumnElement, Text, and_, case, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import TSQUERY, distinct_on
 from sqlalchemy.orm import Session, joinedload
 
+from app.api.dependencies import ConceptsDep, EmbedderDep, SessionsDep
 from app.concepts import ConceptIndex
-from app.dependencies import ConceptsDep, EmbedderDep, SessionsDep
 from app.embeddings.embedder import Embedder
 from app.fusion import fuse
 from app.models import Client, Document, DocumentChunk

@@ -6,14 +6,14 @@ import anthropic
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.exc import OperationalError, TimeoutError
 from sqlalchemy.orm import sessionmaker
 
-from app import clients, documents, search, summaries
+from app.api import clients, documents, health, search, summaries
+from app.api.dependencies import Summarizer
 from app.concepts import ConceptIndex
 from app.config import Settings
-from app.dependencies import SessionsDep, Summarizer
 from app.embeddings.embedder import Embedder, LocalEmbedder
 from app.schemas import Problem, ValidationProblem
 
@@ -75,13 +75,7 @@ def create_app(settings: Settings | None = None, embedder: Embedder | None = Non
     invalid = {422: {"model": ValidationProblem, "description": "Invalid input"}}
     for module in (clients, documents, summaries, search):
         app.include_router(module.router, responses=invalid | unavailable)
-
-    @app.get("/health", tags=["operations"], responses=unavailable)
-    def health(sessions: SessionsDep) -> dict[str, str]:
-        with sessions() as session:
-            session.execute(text("SELECT 1"))
-        return {"status": "ok"}
-
+    app.include_router(health.router, responses=unavailable)
     return app
 
 

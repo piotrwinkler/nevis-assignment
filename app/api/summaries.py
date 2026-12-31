@@ -6,7 +6,7 @@ from uuid import UUID
 import anthropic
 from fastapi import APIRouter, HTTPException
 
-from app.dependencies import SessionsDep, SummarizerDep
+from app.api.dependencies import SessionsDep, SummarizerDep
 from app.extractive import extractive_summary
 from app.models import Document
 from app.schemas import Problem, SummaryOut
