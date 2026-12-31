@@ -1,44 +1,21 @@
-"""Database tables. Indexes and extensions are defined in the migrations."""
-
 from datetime import datetime
 from uuid import UUID, uuid4
 
 from pgvector.sqlalchemy import VECTOR
-from sqlalchemy import ARRAY, Computed, ForeignKey, Text, func
-from sqlalchemy.dialects.postgresql import TIMESTAMP, TSVECTOR
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy import Computed, ForeignKey, func
+from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.models.base import Base
+from app.models.client import Client
 
 # Fixed by the embedding model; changing the model needs a migration and a re-index.
 EMBEDDING_DIMENSIONS = 384
 
-# Generated columns need immutable, NULL-safe expressions: `concat_ws` is not immutable, and
-# a NULL description would turn the whole value into NULL.
-CLIENT_SEARCH_TEXT = (
-    "first_name || ' ' || last_name || ' ' || email || ' ' || coalesce(description, '')"
-)
 DOCUMENT_SEARCH_VECTOR = (
     "setweight(to_tsvector('english', title), 'A') || "
     "setweight(to_tsvector('english', content), 'B')"
 )
-
-
-class Base(DeclarativeBase):
-    type_annotation_map = {str: Text, datetime: TIMESTAMP(timezone=True)}  # noqa: RUF012
-
-
-class Client(Base):
-    __tablename__ = "clients"
-
-    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
-    first_name: Mapped[str]
-    last_name: Mapped[str]
-    email: Mapped[str]
-    description: Mapped[str | None]
-    social_links: Mapped[list[str]] = mapped_column(ARRAY(Text))
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
-    search_text: Mapped[str] = mapped_column(
-        Computed(CLIENT_SEARCH_TEXT, persisted=True), deferred=True
-    )
 
 
 class Document(Base):
