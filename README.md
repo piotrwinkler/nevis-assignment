@@ -183,8 +183,8 @@ If the model download fails with a 403 behind a proxy, set `HF_HUB_DISABLE_XET=1
   therefore publishes its ports on localhost only.
 - English content only.
 - `address proof` works because of a short list of concepts in
-  [app/concepts.py](app/concepts.py). Embedding models alone did not make that connection;
-  the measurements are in the design document. Concepts missing from the list depend on
-  wording alone.
+  [app/search/concepts.py](app/search/concepts.py). Embedding models alone did not make that
+  connection; the measurements are in the design document. Concepts missing from the list
+  depend on wording alone.
 - A shared word can mislead the model: `software licence` also finds a driving licence.
 - `John Doe utility bill` is not split into a person and a topic. Use `client_id` for that.

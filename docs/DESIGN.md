@@ -33,6 +33,18 @@ HTTP -> FastAPI routes -> PostgreSQL (pg_trgm + full-text + pgvector)
 `Embedder` and `Summarizer` are small interfaces, so tests can use fakes and a
 provider can be replaced without touching the search code.
 
+| Package | Contains |
+|---|---|
+| `app/api` | Endpoints and their dependencies, one module per resource |
+| `app/schemas` | Request and response bodies |
+| `app/models` | Database tables |
+| `app/search` | Client search, document search, domain concepts, rank fusion |
+| `app/embeddings` | The embedding model and chunking |
+| `app/summaries` | Summaries by Claude and the extractive fallback |
+
+`app/main.py` puts them together. Endpoints load and store rows themselves, because a service
+layer in between would only pass calls on. Search has enough logic to live on its own.
+
 ## 3. Data model
 
 **clients**: `id` uuid, `first_name`, `last_name`, `email`, `description` (nullable),
