@@ -10,7 +10,6 @@ from fastembed import TextEmbedding
 from app.chunking import chunk_text
 
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-DIMENSIONS = 384
 
 # The model reads 256 tokens and silently ignores the rest. The parts below, two special
 # tokens and the line break between title and text stay within that.
