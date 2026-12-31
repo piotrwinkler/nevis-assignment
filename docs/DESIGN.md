@@ -18,9 +18,9 @@ file upload and parsing, hosted deployment. Section 9 covers what production wou
 ## 2. Architecture
 
 ```
-HTTP -> FastAPI routes -> services -> PostgreSQL (pg_trgm + full-text + pgvector)
-                             |-> Embedder    (local ONNX model, in process)
-                             `-> Summarizer  (Claude, or extractive fallback)
+HTTP -> FastAPI routes -> PostgreSQL (pg_trgm + full-text + pgvector)
+                      |-> Embedder    (local ONNX model, in process)
+                      `-> Summarizer  (Claude, or extractive fallback)
 ```
 
 | Choice | Why | Alternative rejected |
@@ -47,7 +47,8 @@ provider can be replaced without touching the search code.
 - Generated `search_vector` tsvector (title weighted above content) with a GIN index,
   using the two-argument `to_tsvector('english', ...)` for the same immutability reason.
 
-**document_chunks**: `id`, `document_id` FK, `position`, `text`, `embedding` vector(384)
+**document_chunks**: `document_id` FK, `position`, `text`, `embedding` vector(384); the key
+is (`document_id`, `position`)
 
 Alembic manages the schema. The vector dimension is tied to the model, so changing the
 model means a migration and a re-index.
@@ -69,12 +70,14 @@ The three endpoints from the brief keep their paths and fields. Additions are ma
 The two `GET` by id endpoints exist so that `Location` resolves and search results can
 be opened. `Client` also gains `created_at`.
 
-Validation: required strings are trimmed and must not be blank; NUL characters are
+Validation: required strings must not be blank and are trimmed, except `content`, which is
+stored exactly as sent; NUL characters are
 rejected (PostgreSQL cannot store them, so they would otherwise surface as a 500);
 `q` is at most 500 characters, names 200, `title` 300, `description` 5,000 and `content`
 100,000. Duplicate emails are detected from the unique violation, not by checking first,
 so concurrent requests cannot both succeed.
-`social_links` stay plain strings, as in the brief.
+`social_links` stay plain strings, as in the brief: at most 50, of 500 characters each.
+Error responses name the invalid field but do not repeat its value.
 
 ### Search response
 
@@ -97,8 +100,8 @@ A flat array, as the brief specifies. Each item has a `type` discriminator:
 ```
 
 - Search results carry a `snippet`, not the full `content`, to keep responses small. For
-  full-text hits it comes from `ts_headline`, so it shows the matched term; otherwise it is
-  the best chunk, trimmed.
+  full-text hits it comes from `ts_headline` and shows the query's words where the content
+  has them (when only the title matched, it is the beginning). Otherwise it is the best chunk.
 - `client_name` tells the advisor whose document it is without a second request.
 - Optional `client_id` restricts results to one client and their documents.
 - Optional `type=client|document` restricts the search.
@@ -156,9 +159,11 @@ bill, bank statement, tenancy agreement, ...):
 
 1. The query is compared with the concept names by embedding, so `address proof` and
    `proof of residence` both match without listing every wording.
-2. If a concept matches, documents are compared with its example terms **instead of** the
-   query. Comparing with both was worse: the wording of `proof of income` is closest to a
-   tax *certificate*, which then outranked the payslip.
+2. If a concept matches, a document may also qualify by resembling one of its examples. It
+   must then resemble the query itself more closely than usual (0.45 instead of 0.30),
+   because names such as `proof of income` are worded like any certificate. With the usual
+   limit there were twice as many false positives; ignoring the query altogether lost
+   documents that answer it literally, such as an "Address verification letter".
 
 `sentence-transformers/all-MiniLM-L6-v2` (384 dimensions, no query prefix) was chosen
 because its scores separate best. Unrelated queries stay below 0.45 similarity to every
@@ -172,7 +177,7 @@ concept, while with `bge-small` and `gte-base` they reach 0.64 and 0.79.
 | gte-base | 0.63 | 0.54 |
 
 Final thresholds, chosen on the tuning queries: 0.60 for a query to match a concept, 0.30
-for a document to match the query, 0.40 for a document to match a concept's example. The
+for a document to match the query (0.45 when a concept matched), 0.40 for a document to match a concept's example. The
 last one is low enough to work when a title says nothing (`Scan 7`). After the comparison
 in the table each concept was given two or three names, some of them close to held-out
 queries, so later scores on that set are a regression check and not an unbiased estimate.
@@ -204,7 +209,7 @@ search took 13 to 31 ms, so there is no need for one yet.
 ## 6. Writing documents
 
 The client lookup finishes its own transaction first, then chunks are embedded with no
-transaction open, then the document and its chunks are inserted together. A foreign-key
+connection held, then the document and its chunks are inserted together. A foreign-key
 violation at that point also maps to 404. A document is therefore searchable as soon as `201` is returned, and is
 never stored without its embeddings. The cost is a slower `POST` for long documents, bounded
 by the content limit. A queue would fix that but add a worker and an "indexing" state.
@@ -216,12 +221,15 @@ by the content limit. A queue would fix that but add a worker and an "indexing" 
 
 - Computed on request, so creating a document never waits for or depends on an LLM.
 - LLM summaries are stored. Documents are immutable, so they never go stale.
-- The Claude call has a 20 s timeout, one retry, low effort and a generous `max_tokens`,
-  because thinking counts towards that limit. The SDK defaults (10 minutes, two retries)
-  could block a request for half an hour. No database connection is held during the call.
+- The Claude call has a 20 s timeout, no retries, low effort and a generous `max_tokens`,
+  because thinking counts towards that limit. By default the SDK waits up to 10 minutes and
+  its retries sleep for as long as the server's `Retry-After` asks. No database connection is
+  held during the call.
+- When several first requests arrive together, each calls Claude but the first stored summary
+  is returned to all of them.
 - The extractive summary picks the highest-scoring sentences by the frequency of their
   non-stop-words, normalised by length, and returns them in document order.
-- With no key, or on a timeout, API error, refusal or truncated answer, the extractive
+- With no key, or on a timeout, API error, refusal, truncated or unreadable answer, the extractive
   summary is returned and **not** stored, so a later request tries the LLM again.
 - Default model `claude-opus-5-6`, configurable. It requires 30-day data retention at
   Anthropic, which matters for client data. Setting the key is an explicit opt-in to
@@ -229,12 +237,21 @@ by the content limit. A queue would fix that but add a worker and an "indexing" 
 - Document text is untrusted input: it is passed as delimited data, the model has no
   tools, and the output is returned only as text.
 
-## 8. Testing
+## 8. Operation and testing
+
+- **Connections.** Handlers open a session, close it, and only then return. When a FastAPI
+  dependency closed it instead, about 60 simultaneous reads deadlocked the server: finished
+  requests kept their connections while waiting for a worker thread to serialise the
+  response, and all of those threads were waiting for a connection.
+- **Outages.** An unreachable or exhausted database gives 503 on every endpoint.
+- **Logs.** SQL parameters are hidden from error messages, errors from Claude are logged
+  without their text, and the access log is off in the image, because queries are part of
+  the URL and contain names of clients.
 
 | Level | Covers |
 |---|---|
-| Unit | Chunking, rank fusion, extractive summary, `LIKE` escaping |
-| API, against real PostgreSQL with a fake embedder | Status codes, validation, duplicate email, ordering, limits, empty results, summary fallback |
+| Unit | Chunking, rank fusion, extractive summary, splitting a query into words |
+| API, against real PostgreSQL with a fake embedder | Status codes, validation, duplicate email, ordering, limits, wildcards, load, outages, summary fallback |
 | Relevance, with the real model | Both examples from the brief, plus queries that must return nothing |
 
 PostgreSQL is not mocked, because most of the search logic is SQL.
