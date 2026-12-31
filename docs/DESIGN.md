@@ -169,6 +169,11 @@ concept, while with `bge-small` and `gte-base` they reach 0.64 and 0.79.
 | bge-small | 0.58 | 0.57 |
 | gte-base | 0.63 | 0.54 |
 
+Final thresholds, chosen on the tuning queries: 0.60 for a query to match a concept, 0.30
+for a document to match the query, 0.45 for a document to match a concept's example. After
+this comparison each concept was given two or three names, some of them close to held-out
+queries, so later scores on that set are a regression check and not an unbiased estimate.
+
 The set is small and hand-written, so these numbers justify the choice between models;
 they do not predict production quality. The list only helps for concepts someone has added.
 With an LLM available, expanding queries through it would remove that limit, at the price
